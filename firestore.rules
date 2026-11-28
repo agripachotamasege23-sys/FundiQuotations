@@ -72,7 +72,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'appName', 'versionName', 'versionCode', 'apkChannel', 'status', 'isLatest',
+          'appName', 'versionName', 'versionCode', 'apkChannel', 'status', 'isLatest', 'forceUpdate',
           'fileSizeBytes', 'fileSizeDisplay', 'releaseDate', 'minAndroidVersion',
           'descriptionEn', 'descriptionSw', 'releaseNotesEn', 'releaseNotesSw',
           'sha256Checksum', 'apkStoragePath', 'apkDownloadUrl', 'createdBy',
@@ -84,6 +84,7 @@ service cloud.firestore {
         data.apkChannel == 'customer' &&
         data.status in ['draft', 'published', 'archived'] &&
         data.isLatest is bool &&
+        (!('forceUpdate' in data) || data.forceUpdate is bool) &&
         data.fileSizeBytes is int && data.fileSizeBytes > 0 && data.fileSizeBytes <= 209715200 &&
         data.fileSizeDisplay is string && data.fileSizeDisplay.size() >= 2 && data.fileSizeDisplay.size() <= 32 &&
         data.releaseDate is string && data.releaseDate.size() >= 8 && data.releaseDate.size() <= 32 &&
@@ -286,6 +287,7 @@ service cloud.firestore {
         isAdmin()
       );
       allow create: if isValidId(versionId) && isAdmin() && isValidAppVersion(incoming()) &&
+        'forceUpdate' in incoming() &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -294,7 +296,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'appName', 'versionName', 'versionCode', 'status', 'isLatest',
+          'appName', 'versionName', 'versionCode', 'status', 'isLatest', 'forceUpdate',
           'fileSizeBytes', 'fileSizeDisplay', 'releaseDate', 'minAndroidVersion',
           'descriptionEn', 'descriptionSw', 'releaseNotesEn', 'releaseNotesSw',
           'sha256Checksum', 'apkStoragePath', 'apkDownloadUrl', 'updatedAt'

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { normalizeAppVersion, selectLatestPublishedCustomerApk } from '../lib/apkUtils';
 import {
   AppScreenshot,
   AppVersion,
@@ -74,13 +75,12 @@ export function PortalDataProvider({ children }: { children: React.ReactNode }) 
 
       if (versionsRes.status === 'fulfilled') {
         const fetchedVersions = versionsRes.value.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<AppVersion, 'id'>) }))
+          .map((d) => normalizeAppVersion(d.id, d.data() as Partial<AppVersion>))
           .filter((v) => v.apkChannel === 'customer' && v.status === 'published')
           .sort((a, b) => (b.versionCode ?? 0) - (a.versionCode ?? 0));
 
         setPublishedVersions(fetchedVersions);
-        const explicitLatest = fetchedVersions.find((v) => v.isLatest) ?? fetchedVersions[0] ?? null;
-        setLatestVersion(explicitLatest);
+        setLatestVersion(selectLatestPublishedCustomerApk(fetchedVersions));
       } else {
         console.warn('App versions fetch skipped:', versionsRes.reason);
       }

@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   addDoc,
   collection,
   deleteDoc,
   doc,
+  getDocs,
+  query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch
 } from 'firebase/firestore';
 import {
@@ -107,6 +110,8 @@ export function AdminApkSection({
   const [fileSizeBytes, setFileSizeBytes] = useState(0);
   const [fileSizeDisplay, setFileSizeDisplay] = useState('');
   const [publishImmediately, setPublishImmediately] = useState(true);
+  const [forceUpdate, setForceUpdate] = useState(false);
+  const [versionCodeTouched, setVersionCodeTouched] = useState(false);
 
   const [computingHash, setComputingHash] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -116,18 +121,34 @@ export function AdminApkSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
-  const resetFormFields = () => {
+  const maxExistingVersionCode = versions.reduce(
+    (max, v) => (v.id === editingVersion?.id ? max : Math.max(max, Number(v.versionCode) || 0)),
+    0
+  );
+  const suggestedNextVersionCode = maxExistingVersionCode + 1;
+
+  useEffect(() => {
+    if (!editingVersion && !versionCodeTouched) {
+      setVersionCode(String(suggestedNextVersionCode));
+    }
+  }, [editingVersion, suggestedNextVersionCode, versionCodeTouched]);
+
+  const resetFormFields = (nextMinCode?: number) => {
+    const fallbackNextCode = Math.max(suggestedNextVersionCode, nextMinCode ?? 1);
     setEditingVersion(null);
     setExternalUrl('');
     setSelectedFile(null);
     setAppName('FundiQuotations');
     setVersionName('');
-    setVersionCode(String((versions[0]?.versionCode ?? 0) + 1));
+    setVersionCode(String(fallbackNextCode));
+    setVersionCodeTouched(false);
     setReleaseDate(new Date().toISOString().slice(0, 10));
     setMinAndroidVersion('Android 8.0+');
     setSha256Checksum('');
     setFileSizeBytes(0);
     setFileSizeDisplay('');
+    setPublishImmediately(true);
+    setForceUpdate(false);
     setReleaseNotesEn('- Official Customer APK release\n- Offline quotation & invoice creation');
     setReleaseNotesSw('- Toleo rasmi la Customer APK\n- Kuandaa nukuu za bei na ankara hata bila intaneti');
   };
@@ -142,6 +163,7 @@ export function AdminApkSection({
     setAppName(ver.appName);
     setVersionName(ver.versionName);
     setVersionCode(String(ver.versionCode));
+    setVersionCodeTouched(true);
     setReleaseDate(ver.releaseDate);
     setMinAndroidVersion(ver.minAndroidVersion);
     setDescriptionEn(ver.descriptionEn);
@@ -152,6 +174,7 @@ export function AdminApkSection({
     setFileSizeBytes(ver.fileSizeBytes);
     setFileSizeDisplay(ver.fileSizeDisplay);
     setPublishImmediately(ver.status === 'published');
+    setForceUpdate(Boolean(ver.forceUpdate));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -188,12 +211,30 @@ export function AdminApkSection({
   };
 
   const demotePreviousLatestVersions = async (excludeId: string) => {
-    const outdatedLatest = versions.filter((v) => v.isLatest && v.id !== excludeId);
-    if (outdatedLatest.length === 0) return;
+    const idsToDemote = new Set<string>(
+      versions.filter((v) => v.isLatest && v.id !== excludeId).map((v) => v.id)
+    );
+
+    try {
+      const latestSnap = await getDocs(
+        query(collection(db, 'appVersions'), where('isLatest', '==', true))
+      );
+      latestSnap.docs.forEach((d) => {
+        if (d.id !== excludeId) {
+          idsToDemote.add(d.id);
+        }
+      });
+    } catch (err) {
+      console.warn('Latest versions lookup note:', err);
+    }
+
+    if (idsToDemote.size === 0) return;
+    const targetIds = Array.from(idsToDemote);
+
     try {
       const batch = writeBatch(db);
-      outdatedLatest.forEach((v) => {
-        batch.update(doc(db, 'appVersions', v.id), {
+      targetIds.forEach((id) => {
+        batch.update(doc(db, 'appVersions', id), {
           isLatest: false,
           updatedAt: serverTimestamp()
         });
@@ -203,8 +244,8 @@ export function AdminApkSection({
       // Fallback individually so one legacy doc never blocks the rest
       console.warn('Batch demote note:', err);
       await Promise.allSettled(
-        outdatedLatest.map((v) =>
-          updateDoc(doc(db, 'appVersions', v.id), {
+        targetIds.map((id) =>
+          updateDoc(doc(db, 'appVersions', id), {
             isLatest: false,
             updatedAt: serverTimestamp()
           })
@@ -246,7 +287,8 @@ export function AdminApkSection({
 
     const cleanAppName = appName.trim();
     const cleanVersionName = versionName.trim();
-    const parsedVersionCode = Math.floor(Number(versionCode));
+    const rawCodeNumber = Number(versionCode);
+    const parsedVersionCode = Math.floor(rawCodeNumber);
     const cleanReleaseDate = releaseDate.trim() || new Date().toISOString().slice(0, 10);
     const cleanMinAndroid = minAndroidVersion.trim() || 'Android 8.0+';
     const cleanDescEn = descriptionEn.trim();
@@ -258,8 +300,21 @@ export function AdminApkSection({
       setFormError('App Name lazima iwe na herufi kati ya 2 na 80.');
       return;
     }
-    if (!cleanVersionName || cleanVersionName.length > 40 || !Number.isFinite(parsedVersionCode) || parsedVersionCode < 1) {
-      setFormError('Weka namba ya toleo (Version Number) na Version Code (namba chanya kama 1, 2, 3).');
+    if (
+      !cleanVersionName ||
+      cleanVersionName.length > 40 ||
+      !Number.isInteger(rawCodeNumber) ||
+      parsedVersionCode < 1
+    ) {
+      setFormError(
+        'Weka namba ya toleo (Version Number) na Version Code halali (namba kamili kuanzia 1).'
+      );
+      return;
+    }
+    if (!editingVersion && maxExistingVersionCode > 0 && parsedVersionCode <= maxExistingVersionCode) {
+      setFormError(
+        `Version Code (${parsedVersionCode}) lazima iwe kubwa kuliko matoleo yaliyopo (kubwa zaidi sasa ni ${maxExistingVersionCode}). Tumia ${maxExistingVersionCode + 1} au zaidi.`
+      );
       return;
     }
     if (cleanDescEn.length < 5 || cleanDescSw.length < 5) {
@@ -316,6 +371,7 @@ export function AdminApkSection({
           versionCode: parsedVersionCode,
           status: publishImmediately ? 'published' : editingVersion.status === 'archived' ? 'archived' : 'draft',
           isLatest: publishImmediately,
+          forceUpdate: Boolean(forceUpdate),
           fileSizeBytes: resolvedSizeBytes,
           fileSizeDisplay: resolvedSizeDisplay.slice(0, 32),
           releaseDate: cleanReleaseDate.slice(0, 32),
@@ -335,7 +391,7 @@ export function AdminApkSection({
         }
 
         const savedVersionLabel = cleanVersionName;
-        resetFormFields();
+        resetFormFields(Math.max(suggestedNextVersionCode, parsedVersionCode + 1));
         setFormSuccess(`Mabadiliko ya v${savedVersionLabel} yamehifadhiwa kwenye Cloud Firestore!`);
         await onRefresh();
       } catch (err) {
@@ -359,6 +415,7 @@ export function AdminApkSection({
           apkChannel: 'customer',
           status: publishImmediately ? 'published' : 'draft',
           isLatest: publishImmediately,
+          forceUpdate: Boolean(forceUpdate),
           fileSizeBytes: resolvedSizeBytes,
           fileSizeDisplay: resolvedSizeDisplay.slice(0, 32),
           releaseDate: cleanReleaseDate.slice(0, 32),
@@ -379,9 +436,7 @@ export function AdminApkSection({
           await demotePreviousLatestVersions(createdRef.id);
         }
 
-        const nextCode = parsedVersionCode + 1;
-        resetFormFields();
-        setVersionCode(String(nextCode));
+        resetFormFields(parsedVersionCode + 1);
         setFormSuccess(
           publishImmediately
             ? 'Link ya Customer APK imehifadhiwa kwenye Cloud Firestore na kuchapishwa live! Itabaki salama hata ukifanya updates kwenye GitHub.'
@@ -450,6 +505,7 @@ export function AdminApkSection({
         apkChannel: 'customer',
         status: publishImmediately ? 'published' : 'draft',
         isLatest: publishImmediately,
+        forceUpdate: Boolean(forceUpdate),
         fileSizeBytes: resolvedSizeBytes,
         fileSizeDisplay: resolvedSizeDisplay.slice(0, 32),
         releaseDate: cleanReleaseDate.slice(0, 32),
@@ -470,9 +526,7 @@ export function AdminApkSection({
         await demotePreviousLatestVersions(createdRef.id);
       }
 
-      const nextCode = parsedVersionCode + 1;
-      resetFormFields();
-      setVersionCode(String(nextCode));
+      resetFormFields(parsedVersionCode + 1);
       setUploadProgress(null);
       setFormSuccess(
         publishImmediately
@@ -617,7 +671,7 @@ export function AdminApkSection({
               {editingVersion && (
                 <button
                   type="button"
-                  onClick={resetFormFields}
+                  onClick={() => resetFormFields()}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -761,12 +815,21 @@ export function AdminApkSection({
               </label>
               <input
                 type="number"
-                min={1}
+                min={!editingVersion && maxExistingVersionCode > 0 ? maxExistingVersionCode + 1 : 1}
+                step={1}
                 required
                 value={versionCode}
-                onChange={(e) => setVersionCode(e.target.value)}
+                onChange={(e) => {
+                  setVersionCodeTouched(true);
+                  setVersionCode(e.target.value);
+                }}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono tabular-nums text-[#0B1F3A] bg-white"
               />
+              {maxExistingVersionCode > 0 && !editingVersion && (
+                <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                  Current highest: {maxExistingVersionCode} · Next: {suggestedNextVersionCode}
+                </p>
+              )}
             </div>
 
             <div>
@@ -888,20 +951,37 @@ export function AdminApkSection({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-slate-200">
-            <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#0B1F3A] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={publishImmediately}
-                onChange={(e) => setPublishImmediately(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-[#0B1F3A]"
-              />
-              <span>Publish immediately as latest Customer APK</span>
-            </label>
+            <div className="space-y-2.5">
+              <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#0B1F3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={publishImmediately}
+                  onChange={(e) => setPublishImmediately(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#0B1F3A]"
+                />
+                <span>Publish immediately as latest Customer APK</span>
+              </label>
+
+              <label className="flex items-start gap-2.5 text-sm text-[#0B1F3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={forceUpdate}
+                  onChange={(e) => setForceUpdate(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#0B1F3A]"
+                />
+                <span>
+                  <span className="font-medium">Force Update</span>
+                  <span className="block text-xs text-slate-500">
+                    Unchecked = Soft Update (users can update later). Checked = Mandatory update required.
+                  </span>
+                </span>
+              </label>
+            </div>
 
             <button
               type="submit"
               disabled={uploadProgress !== null || submittingExternal || computingHash}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0B1F3A] bg-[#EAB308] hover:bg-[#D99B16] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0B1F3A] bg-[#EAB308] hover:bg-[#D99B16] disabled:opacity-60 rounded-lg transition-colors cursor-pointer shrink-0"
             >
               {sourceMode === 'external' || editingVersion ? (
                 <Link2 className="w-4 h-4" />
@@ -966,6 +1046,10 @@ export function AdminApkSection({
                       <div className="text-xs text-slate-500">
                         {ver.minAndroidVersion}
                         {ver.isLatest ? ' · Latest Live' : ''}
+                        {' · '}
+                        <span className={ver.forceUpdate ? 'font-semibold text-red-700' : 'text-slate-500'}>
+                          {ver.forceUpdate ? 'Force Update' : 'Soft Update'}
+                        </span>
                       </div>
                     </td>
                     <td className="px-5 py-3.5">

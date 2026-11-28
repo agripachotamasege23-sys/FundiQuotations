@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePortalData } from '../context/PortalDataContext';
+import { normalizeAppVersion } from '../lib/apkUtils';
 import { db, formatFirestoreActionError, OperationType } from '../lib/firebase';
 import {
   DEFAULT_FAQS,
@@ -137,7 +138,7 @@ export function AdminPage() {
       if (vRes.status === 'fulfilled') {
         setVersions(
           vRes.value.docs
-            .map((d) => ({ id: d.id, ...(d.data() as Omit<AppVersion, 'id'>) }))
+            .map((d) => normalizeAppVersion(d.id, d.data() as Partial<AppVersion>))
             .sort((a, b) => (b.versionCode ?? 0) - (a.versionCode ?? 0))
         );
       }

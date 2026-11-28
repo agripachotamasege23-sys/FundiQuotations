@@ -1,8 +1,56 @@
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, getDocs, query, serverTimestamp, where } from 'firebase/firestore';
 import { db } from './firebase';
 import { AppVersion, Language } from '../types/portal';
 
 const MAX_APK_SIZE_BYTES = 150 * 1024 * 1024; // 150 MB
+
+export function normalizeAppVersion(id: string, raw: Partial<AppVersion>): AppVersion {
+  return {
+    ...(raw as Omit<AppVersion, 'id'>),
+    id,
+    isLatest: Boolean(raw.isLatest),
+    forceUpdate: Boolean(raw.forceUpdate)
+  };
+}
+
+export function selectLatestPublishedCustomerApk(versions: AppVersion[]): AppVersion | null {
+  const published = versions
+    .filter((v) => v.apkChannel === 'customer' && v.status === 'published')
+    .sort((a, b) => (b.versionCode ?? 0) - (a.versionCode ?? 0));
+
+  return published.find((v) => v.isLatest) ?? published[0] ?? null;
+}
+
+export async function fetchLatestPublishedCustomerApk(): Promise<AppVersion | null> {
+  const latestSnap = await getDocs(
+    query(
+      collection(db, 'appVersions'),
+      where('status', '==', 'published'),
+      where('apkChannel', '==', 'customer'),
+      where('isLatest', '==', true)
+    )
+  );
+
+  if (!latestSnap.empty) {
+    const matches = latestSnap.docs
+      .map((d) => normalizeAppVersion(d.id, d.data() as Partial<AppVersion>))
+      .sort((a, b) => (b.versionCode ?? 0) - (a.versionCode ?? 0));
+    return matches[0] ?? null;
+  }
+
+  // Fallback for legacy published entries before isLatest was toggled
+  const fallbackSnap = await getDocs(
+    query(
+      collection(db, 'appVersions'),
+      where('status', '==', 'published'),
+      where('apkChannel', '==', 'customer')
+    )
+  );
+  const fallbackVersions = fallbackSnap.docs.map((d) =>
+    normalizeAppVersion(d.id, d.data() as Partial<AppVersion>)
+  );
+  return selectLatestPublishedCustomerApk(fallbackVersions);
+}
 
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';

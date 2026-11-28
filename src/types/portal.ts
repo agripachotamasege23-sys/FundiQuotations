@@ -12,6 +12,7 @@ export interface AppVersion {
   apkChannel: 'customer';
   status: ApkStatus;
   isLatest: boolean;
+  forceUpdate: boolean;
   fileSizeBytes: number;
   fileSizeDisplay: string;
   releaseDate: string;

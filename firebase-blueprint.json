@@ -24,6 +24,10 @@
         "apkChannel": { "type": "string", "enum": ["customer"] },
         "status": { "type": "string", "enum": ["draft", "published", "archived"] },
         "isLatest": { "type": "boolean" },
+        "forceUpdate": {
+          "type": "boolean",
+          "description": "When true, Android app requires mandatory update; when false (default), triggers a Soft Update prompt."
+        },
         "fileSizeBytes": { "type": "integer" },
         "fileSizeDisplay": { "type": "string", "minLength": 2, "maxLength": 32 },
         "releaseDate": { "type": "string", "minLength": 8, "maxLength": 32 },
