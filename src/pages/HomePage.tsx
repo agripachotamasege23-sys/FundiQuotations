@@ -20,6 +20,7 @@ import { isSafePublicUrl, recordApkDownload } from '../lib/apkUtils';
 import { AppScreenshot } from '../types/portal';
 import { PhoneMockup } from '../components/PhoneMockup';
 import { ResilientImage } from '../components/ResilientImage';
+import { TrustedByProfessionals } from '../components/TrustedByProfessionals';
 
 export function HomePage() {
   const { lang, t } = useLanguage();
@@ -616,6 +617,9 @@ export function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* 5b. Trusted by Professionals Social Proof */}
+      <TrustedByProfessionals />
 
       {/* 6. FAQ Preview */}
       <section className="py-16 lg:py-20 bg-white border-b border-slate-200">

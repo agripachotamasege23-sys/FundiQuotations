@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { normalizeAppVersion, selectLatestPublishedCustomerApk } from '../lib/apkUtils';
+import { useAuth } from './AuthContext';
 import {
   AppScreenshot,
   AppVersion,
@@ -35,6 +36,7 @@ interface PortalDataContextValue {
 const PortalDataContext = createContext<PortalDataContextValue | undefined>(undefined);
 
 export function PortalDataProvider({ children }: { children: React.ReactNode }) {
+  const { authReady } = useAuth();
   const [latestVersion, setLatestVersion] = useState<AppVersion | null>(null);
   const [publishedVersions, setPublishedVersions] = useState<AppVersion[]>([]);
   const [screenshots, setScreenshots] = useState<AppScreenshot[]>(DEFAULT_SCREENSHOTS);
@@ -229,8 +231,9 @@ export function PortalDataProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   useEffect(() => {
+    if (!authReady) return;
     void refreshPublicData();
-  }, [refreshPublicData]);
+  }, [authReady, refreshPublicData]);
 
   return (
     <PortalDataContext.Provider

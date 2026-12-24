@@ -10,7 +10,13 @@ import {
   signOut
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, PRIMARY_ADMIN_EMAIL } from '../lib/firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  isAuthServicePermissionDenied,
+  PRIMARY_ADMIN_EMAIL
+} from '../lib/firebase';
 
 interface AuthContextValue {
   user: User | null;
@@ -52,7 +58,13 @@ function formatFirebaseAuthError(err: unknown): string {
       return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
     case 'auth/network-request-failed':
       return 'Network error while contacting authentication service. Check your connection and retry.';
+    case 'auth/permission-denied-on-the-service.':
+    case 'auth/permission-denied-on-the-service':
+      return 'Firebase Authentication API (Identity Toolkit / Token Service) is blocked for this project API key. Enable Identity Toolkit API and Token Service API in Google Cloud Console for project ambient-sanctum-gdtd0, then sign in again.';
     default:
+      if (isAuthServicePermissionDenied(err)) {
+        return 'Firebase Authentication API (Identity Toolkit / Token Service) is blocked for this project API key. Enable Identity Toolkit API and Token Service API in Google Cloud Console for project ambient-sanctum-gdtd0, then sign in again.';
+      }
       return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
   }
 }
@@ -65,9 +77,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
+    let preservingError = false;
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
-      setAuthError(null);
+      if (!preservingError) {
+        setAuthError(null);
+      }
+      preservingError = false;
 
       if (!currentUser) {
         setIsAdmin(false);
@@ -78,6 +95,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setCheckingAdmin(true);
       try {
+        // Verify cached auth token is usable; a blocked token refresh poisons Firestore requests
+        await currentUser.getIdToken(false);
+
         const emailMatchesPrimary =
           Boolean(currentUser.emailVerified) &&
           currentUser.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
@@ -90,8 +110,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } else {
           setIsAdmin(false);
         }
-      } catch {
+      } catch (err) {
         setIsAdmin(false);
+        if (isAuthServicePermissionDenied(err)) {
+          // Sign out locally to clear the stale cached token so public Firestore stays online
+          preservingError = true;
+          setAuthError(formatFirebaseAuthError(err));
+          try {
+            await signOut(auth);
+          } catch {
+            preservingError = false;
+          }
+          setUser(null);
+        }
       } finally {
         setCheckingAdmin(false);
         setAuthReady(true);

@@ -29,10 +29,29 @@ export const PRIMARY_ADMIN_EMAIL =
   (import.meta.env.VITE_PRIMARY_ADMIN_EMAIL as string | undefined)?.trim().toLowerCase() ||
   'agripachotamasege23@gmail.com';
 
+export function isAuthServicePermissionDenied(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const combined = `${code} ${msg}`.toLowerCase();
+  return combined.includes('permission-denied-on-the-service');
+}
+
 async function testConnection() {
   try {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
     await getDocFromServer(doc(db, 'websiteSettings', 'global'));
   } catch (error) {
+    if (isAuthServicePermissionDenied(error)) {
+      console.warn(
+        'Firebase Auth token refresh was blocked by API service restrictions (securetoken.googleapis.com).'
+      );
+      return;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }
@@ -104,6 +123,9 @@ export function formatFirestoreActionError(
   const raw = errInfo.error;
   const lower = raw.toLowerCase();
 
+  if (lower.includes('permission-denied-on-the-service')) {
+    return 'Huduma ya Firebase Auth/Token (securetoken.googleapis.com / identitytoolkit.googleapis.com) imezuiwa kwenye mradi huu wa Google Cloud. Tafadhali ruhusu API hizo kwenye Google Cloud Console kisha ingia upya.';
+  }
   if (lower.includes('requests-from-referer')) {
     return 'Domain hii haijaruhusiwa kwenye Firebase API Key HTTP Referrer restrictions (Google Cloud Console). Ongeza domain ya tovuti yako ili kuunganisha na Firestore.';
   }

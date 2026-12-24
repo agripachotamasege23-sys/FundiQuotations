@@ -261,6 +261,38 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidGlobalStats(data) {
+      return data.keys().hasAll(['downloads', 'rating', 'reviewsCount']) &&
+        data.keys().hasOnly(['downloads', 'rating', 'reviewsCount', 'updatedBy', 'updatedAt']) &&
+        (data.downloads is int || data.downloads is float) &&
+        data.downloads >= 0 && data.downloads <= 1000000000 &&
+        (data.rating is int || data.rating is float) &&
+        data.rating >= 0 && data.rating <= 5 &&
+        (data.reviewsCount is int || data.reviewsCount is float) &&
+        data.reviewsCount >= 0 && data.reviewsCount <= 100000000 &&
+        (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
+        (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidCustomerReview(data) {
+      return data.keys().hasAll([
+          'customerName', 'role', 'location', 'rating',
+          'comment', 'language', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'customerName', 'role', 'location', 'rating',
+          'comment', 'language', 'status', 'createdAt'
+        ]) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.role is string && data.role.size() <= 80 &&
+        data.location is string && data.location.size() <= 80 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 1000 &&
+        data.language in ['en', 'sw'] &&
+        data.status in ['published', 'hidden'] &&
+        isValidTimestamp(data.createdAt);
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -422,6 +454,60 @@ service cloud.firestore {
         get(/databases/$(database)/documents/appVersions/$(incoming().versionId)).data.apkChannel == 'customer';
       allow update: if false;
       allow delete: if isValidId(statId) && isAdmin();
+    }
+
+    match /stats/{statId} {
+      allow get: if isValidId(statId) && (statId == 'global' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(statId) && statId == 'global' && (
+        (
+          isAdmin() &&
+          isValidGlobalStats(incoming()) &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        ) ||
+        (
+          incoming().keys().hasAll(['downloads', 'rating', 'reviewsCount']) &&
+          incoming().keys().hasOnly(['downloads', 'rating', 'reviewsCount']) &&
+          incoming().downloads == 1 &&
+          incoming().rating == 0 &&
+          incoming().reviewsCount == 0
+        )
+      );
+      allow update: if isValidId(statId) && statId == 'global' && (
+        (
+          isAdmin() &&
+          isValidGlobalStats(incoming()) &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        ) ||
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['downloads']) &&
+          (incoming().downloads is int || incoming().downloads is float) &&
+          incoming().downloads == existing().downloads + 1
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isValidId(reviewId) &&
+        isValidCustomerReview(incoming()) &&
+        incoming().status == 'published' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(reviewId) && isAdmin() &&
+        isValidCustomerReview(incoming()) &&
+        incoming().customerName == existing().customerName &&
+        incoming().role == existing().role &&
+        incoming().location == existing().location &&
+        incoming().rating == existing().rating &&
+        incoming().comment == existing().comment &&
+        incoming().language == existing().language &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(reviewId) && isAdmin();
     }
   }
 }

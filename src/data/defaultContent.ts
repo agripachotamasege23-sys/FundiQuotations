@@ -419,3 +419,4 @@ export const DEFAULT_FAQS: FaqItem[] = [
     status: 'published'
   }
 ];
+

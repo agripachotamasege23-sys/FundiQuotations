@@ -207,6 +207,35 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["versionId", "versionName", "apkChannel", "sourcePage", "language", "createdAt"]
+    },
+    "GlobalStats": {
+      "title": "GlobalStats",
+      "description": "Public social proof summary counters displayed in the Trusted by Professionals section (doc ID: global).",
+      "type": "object",
+      "properties": {
+        "downloads": { "type": "number" },
+        "rating": { "type": "number" },
+        "reviewsCount": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["downloads", "rating", "reviewsCount"]
+    },
+    "CustomerReview": {
+      "title": "CustomerReview",
+      "description": "Public customer review and 1-5 star rating submitted directly by FundiQuotations users.",
+      "type": "object",
+      "properties": {
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "role": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "location": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "language": { "type": "string", "enum": ["en", "sw"] },
+        "status": { "type": "string", "enum": ["published", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerName", "role", "location", "rating", "comment", "language", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -245,6 +274,14 @@
     "/downloadStatistics/{statId}": {
       "schema": { "$ref": "#/entities/DownloadStatistic" },
       "description": "Download tracking events tied to published Customer APK releases."
+    },
+    "/stats/{statId}": {
+      "schema": { "$ref": "#/entities/GlobalStats" },
+      "description": "Global social proof metrics (downloads, rating, reviewsCount) at doc ID: global."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/CustomerReview" },
+      "description": "Real customer reviews and 1-5 star ratings submitted through the web portal."
     }
   }
 }

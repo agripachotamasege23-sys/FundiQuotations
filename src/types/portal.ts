@@ -135,3 +135,27 @@ export interface AdminUser {
   role: 'super_admin' | 'admin';
   createdAt?: unknown;
 }
+
+export interface GlobalStats {
+  downloads: number;
+  rating: number;
+  reviewsCount: number;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export type ReviewStatus = 'published' | 'hidden';
+
+export interface CustomerReview {
+  id: string;
+  customerName: string;
+  role: string;
+  location: string;
+  rating: number;
+  comment: string;
+  language: Language;
+  status: ReviewStatus;
+  createdAt?: unknown;
+}
+
+

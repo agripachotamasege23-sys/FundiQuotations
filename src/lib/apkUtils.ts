@@ -1,4 +1,13 @@
-import { addDoc, collection, getDocs, query, serverTimestamp, where } from 'firebase/firestore';
+import {
+  addDoc,
+  collection,
+  doc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where
+} from 'firebase/firestore';
 import { db } from './firebase';
 import { AppVersion, Language } from '../types/portal';
 
@@ -234,5 +243,24 @@ export async function recordApkDownload(
     console.warn('Download statistic write skipped:', err);
   });
 
-  await Promise.all([serverPromise, firestorePromise]);
+  // Atomically increment the real public download counter at stats/global
+  const counterPromise = runTransaction(db, async (tx) => {
+    const statsRef = doc(db, 'stats', 'global');
+    const snap = await tx.get(statsRef);
+    if (!snap.exists()) {
+      tx.set(statsRef, {
+        downloads: 1,
+        rating: 0,
+        reviewsCount: 0
+      });
+    } else {
+      const current = Number(snap.data()?.downloads);
+      const nextCount = Number.isFinite(current) && current >= 0 ? Math.floor(current) + 1 : 1;
+      tx.update(statsRef, { downloads: nextCount });
+    }
+  }).catch((err) => {
+    console.warn('Global download counter increment skipped:', err);
+  });
+
+  await Promise.all([serverPromise, firestorePromise, counterPromise]);
 }

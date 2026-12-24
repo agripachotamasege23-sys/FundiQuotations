@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, doc, getDoc, getDocs, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import {
   AlertCircle,
   ArrowLeft,
@@ -21,6 +21,7 @@ import {
   MessageSquare,
   Settings,
   ShieldAlert,
+  Star,
   Upload
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -37,6 +38,7 @@ import {
 import {
   AppScreenshot,
   AppVersion,
+  CustomerReview,
   DownloadStatistic,
   FaqItem,
   InstallationGuideStep,
@@ -46,6 +48,7 @@ import {
 import { BrandMark } from '../components/BrandMark';
 import { AdminApkSection } from '../components/admin/AdminApkSection';
 import { AdminContentSection } from '../components/admin/AdminContentSection';
+import { AdminReviewsSection } from '../components/admin/AdminReviewsSection';
 import {
   AdminSettingsSection,
   AdminSupportSection
@@ -59,6 +62,7 @@ type AdminTab =
   | 'guides'
   | 'tutorials'
   | 'faqs'
+  | 'reviews'
   | 'support'
   | 'settings';
 
@@ -70,6 +74,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[]
   { id: 'guides', label: 'Installation Guides', icon: ListChecks },
   { id: 'tutorials', label: 'User Tutorials', icon: BookOpen },
   { id: 'faqs', label: 'FAQ Management', icon: HelpCircle },
+  { id: 'reviews', label: 'Customer Reviews', icon: Star },
   { id: 'support', label: 'Support Messages', icon: MessageSquare },
   { id: 'settings', label: 'Website Settings', icon: Settings }
 ];
@@ -110,23 +115,26 @@ export function AdminPage() {
   const [faqs, setFaqs] = useState<FaqItem[]>([]);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [downloads, setDownloads] = useState<DownloadStatistic[]>([]);
+  const [reviews, setReviews] = useState<CustomerReview[]>([]);
+  const [syncingStats, setSyncingStats] = useState(false);
 
   const loadAdminData = useCallback(async () => {
     if (!isAdmin) return;
     setLoadingAdminData(true);
     setAdminError(null);
     try {
-      const [vRes, sRes, gRes, tRes, fRes, mRes, dRes] = await Promise.allSettled([
+      const [vRes, sRes, gRes, tRes, fRes, mRes, dRes, rRes] = await Promise.allSettled([
         getDocs(collection(db, 'appVersions')),
         getDocs(collection(db, 'appScreenshots')),
         getDocs(collection(db, 'installationGuides')),
         getDocs(collection(db, 'tutorials')),
         getDocs(collection(db, 'faqs')),
         getDocs(collection(db, 'supportMessages')),
-        getDocs(collection(db, 'downloadStatistics'))
+        getDocs(collection(db, 'downloadStatistics')),
+        getDocs(collection(db, 'reviews'))
       ]);
 
-      const firstRejected = [vRes, sRes, gRes, tRes, fRes, mRes, dRes].find(
+      const firstRejected = [vRes, sRes, gRes, tRes, fRes, mRes, dRes, rRes].find(
         (res): res is PromiseRejectedResult => res.status === 'rejected'
       );
       if (firstRejected) {
@@ -183,6 +191,14 @@ export function AdminPage() {
           }))
         );
       }
+      if (rRes.status === 'fulfilled') {
+        setReviews(
+          rRes.value.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CustomerReview, 'id'>)
+          }))
+        );
+      }
     } catch (err) {
       setAdminError(formatFirestoreActionError(err, OperationType.LIST, 'admin_dashboard'));
     } finally {
@@ -198,6 +214,39 @@ export function AdminPage() {
 
   const handleRefreshAll = async () => {
     await Promise.all([loadAdminData(), refreshPublicData()]);
+  };
+
+  const handleSyncGlobalStats = async () => {
+    if (!user) return;
+    setSyncingStats(true);
+    setSeedMessage(null);
+    setAdminError(null);
+    try {
+      const publishedReviews = reviews.filter((r) => r.status === 'published');
+      const avgRating =
+        publishedReviews.length > 0
+          ? Math.round(
+              (publishedReviews.reduce((sum, r) => sum + r.rating, 0) / publishedReviews.length) *
+                10
+            ) / 10
+          : 0;
+
+      await setDoc(doc(db, 'stats', 'global'), {
+        downloads: downloads.length,
+        rating: avgRating,
+        reviewsCount: publishedReviews.length,
+        updatedBy: user.uid,
+        updatedAt: serverTimestamp()
+      });
+
+      setSeedMessage(
+        `Public counters synced to real Firestore data: ${downloads.length} downloads, ${publishedReviews.length} reviews, ${avgRating.toFixed(1)}/5 rating.`
+      );
+    } catch (err) {
+      setAdminError(formatFirestoreActionError(err, OperationType.WRITE, 'stats/global'));
+    } finally {
+      setSyncingStats(false);
+    }
   };
 
   const handleSeedDefaults = async () => {
@@ -905,10 +954,26 @@ export function AdminPage() {
 
               {/* Download Statistics Table */}
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200">
-                  <h2 className="font-display text-base font-bold text-[#0B1F3A]">
-                    Recent Customer APK Downloads
-                  </h2>
+                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-[#0B1F3A]">
+                      Recent Customer APK Downloads
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      Total logged in Firestore: {downloads.length}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncingStats}
+                    onClick={() => void handleSyncGlobalStats()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg disabled:opacity-50"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>
+                      {syncingStats ? 'Syncing...' : 'Sync Exact Count to Home Page'}
+                    </span>
+                  </button>
                 </div>
                 {downloads.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">
@@ -967,6 +1032,10 @@ export function AdminPage() {
               faqs={faqs}
               onRefresh={handleRefreshAll}
             />
+          )}
+
+          {activeTab === 'reviews' && (
+            <AdminReviewsSection reviews={reviews} onRefresh={handleRefreshAll} />
           )}
 
           {activeTab === 'support' && (
